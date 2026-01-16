@@ -46,27 +46,27 @@ export async function getLatestScan(): Promise<Scan> {
   if (scanData.status === 'in-progress' && scanStartTime && (Date.now() - scanStartTime > SCAN_DURATION_MS)) {
     const newFindings: Finding[] = [
       {
-        id: `finding_new_001_${Math.random()}`,
-        resource_id: `vol-abc${Math.floor(Math.random() * 1000)}`,
+        id: 'finding_new_001',
+        resource_id: 'vol-aaabbbcccdddeee',
         service: 'EBS',
         region: 'us-east-1',
-        estimated_waste: Number((Math.random() * 100).toFixed(2)),
+        estimated_waste: 88.20,
         recommendation: 'Delete unattached volume.',
       },
       {
-        id: `finding_new_002_${Math.random()}`,
-        resource_id: `i-def${Math.floor(Math.random() * 1000)}`,
+        id: 'finding_new_002',
+        resource_id: 'i-eeedddcccbbbaaa',
         service: 'EC2',
         region: 'ap-southeast-2',
-        estimated_waste: Number((Math.random() * 150).toFixed(2)),
+        estimated_waste: 123.45,
         recommendation: 'Downsize instance due to low CPU utilization.',
       },
       {
-        id: `finding_new_003_${Math.random()}`,
-        resource_id: `vol-ghi${Math.floor(Math.random() * 1000)}`,
+        id: 'finding_new_003',
+        resource_id: 'vol-111222333444555',
         service: 'EBS',
         region: 'eu-central-1',
-        estimated_waste: Number((Math.random() * 50).toFixed(2)),
+        estimated_waste: 35.00,
         recommendation: 'Delete unattached volume.',
       }
     ];
