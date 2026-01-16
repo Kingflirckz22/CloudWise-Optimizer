@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useTransition } from 'react';
 import { triggerScan, getLatestScan } from '@/lib/actions';
-import type { Scan } from '@/lib/types';
+import type { Scan, AwsCredentials } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { ScanSummary } from './scan-summary';
@@ -14,8 +14,10 @@ import { CloudAccountForm } from './cloud-account-form';
 export function DashboardClient({ initialScan }: { initialScan: Scan }) {
   const [scan, setScan] = useState<Scan>(initialScan);
   const [isScanning, startScanTransition] = useTransition();
-  const [isConfigured, setIsConfigured] = useState(false);
+  const [credentials, setCredentials] = useState<AwsCredentials | null>(null);
   const { toast } = useToast();
+
+  const isConfigured = !!credentials;
 
   useEffect(() => {
     setScan(initialScan);
@@ -26,13 +28,21 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
     if (isConfigured && scan.status === 'in-progress') {
       interval = setInterval(async () => {
         const latestScan = await getLatestScan();
-        setScan(latestScan);
+        if (latestScan.id !== scan.id) {
+          setScan(latestScan);
+        }
         if (latestScan.status !== 'in-progress') {
           clearInterval(interval);
           if (latestScan.status === 'completed') {
             toast({
               title: "Scan Complete",
               description: `Found ${latestScan.findings.length} potential savings.`,
+            });
+          } else if (latestScan.status === 'failed') {
+             toast({
+              variant: 'destructive',
+              title: 'Scan Failed',
+              description: 'Could not complete the scan. Please check your credentials and AWS permissions.',
             });
           }
         }
@@ -43,11 +53,19 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
         clearInterval(interval);
       }
     };
-  }, [scan.status, toast, isConfigured]);
+  }, [scan.status, scan.id, toast, isConfigured]);
 
   const handleTriggerScan = () => {
+    if (!credentials) {
+        toast({
+            variant: 'destructive',
+            title: 'Error',
+            description: 'AWS credentials are not configured.',
+        });
+        return;
+    }
     startScanTransition(async () => {
-      const result = await triggerScan();
+      const result = await triggerScan(credentials);
       if (result.success) {
         toast({
           title: 'Scan Started',
@@ -65,8 +83,8 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
     });
   };
   
-  const handleAccountConnected = () => {
-    setIsConfigured(true);
+  const handleAccountConnected = (creds: AwsCredentials) => {
+    setCredentials(creds);
   };
 
   if (!isConfigured) {
@@ -92,8 +110,20 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
         </Button>
       </div>
       
-      {isScanInProgress ? (
-        <Card className="animate-pulse">
+      {scan.status === 'idle' && !isScanInProgress ? (
+         <Card>
+            <CardHeader>
+                <CardTitle>Ready to Scan</CardTitle>
+                <CardDescription>Your AWS account is connected.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col items-center justify-center h-80 space-y-4">
+                <CheckCircle className="h-16 w-16 text-green-500" />
+                <p className="text-lg font-medium text-foreground">Click "Run New Scan" to begin.</p>
+                <p className="text-muted-foreground text-center max-w-md">We'll check for unattached EBS volumes and other potential cost savings.</p>
+            </CardContent>
+        </Card>
+      ) : isScanInProgress ? (
+        <Card>
           <CardHeader>
             <CardTitle>Scan in Progress</CardTitle>
             <CardDescription>We're analyzing your AWS resources for cost-saving opportunities.</CardDescription>
@@ -117,7 +147,7 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
           <CardContent className="flex flex-col items-center justify-center h-80 space-y-4">
             <CheckCircle className="h-16 w-16 text-green-500" />
             <p className="text-lg font-medium text-foreground">No immediate cost savings found.</p>
-            <p className="text-muted-foreground text-center max-w-md">The last scan didn't find any unattached EBS volumes or significantly underutilized EC2 instances. Run a new scan to check again.</p>
+            <p className="text-muted-foreground text-center max-w-md">The last scan didn't find any unattached EBS volumes. Future checks will include underutilized EC2 instances.</p>
           </CardContent>
         </Card>
       )}

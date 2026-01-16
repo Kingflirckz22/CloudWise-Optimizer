@@ -14,3 +14,8 @@ export type Scan = {
   status: 'completed' | 'in-progress' | 'failed' | 'idle';
   findings: Finding[];
 };
+
+export type AwsCredentials = {
+  accessKeyId: string;
+  secretAccessKey: string;
+};

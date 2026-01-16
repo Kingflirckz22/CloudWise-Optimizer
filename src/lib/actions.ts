@@ -1,91 +1,84 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import type { Scan, Finding } from './types';
+import type { Scan, Finding, AwsCredentials } from './types';
+import { EC2Client, DescribeVolumesCommand } from '@aws-sdk/client-ec2';
 
 // In a real app, this would be in a database.
-// For this simulation, we'll use a simple in-memory object.
 let scanData: Scan = {
-  id: 'scan_initial',
-  timestamp: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-  total_savings: 175.5,
-  status: 'completed',
-  findings: [
-    {
-      id: 'finding_001',
-      resource_id: 'vol-0123456789abcdef0',
-      service: 'EBS',
-      region: 'us-east-1',
-      estimated_waste: 75.5,
-      recommendation: 'Delete unattached volume.',
-    },
-    {
-      id: 'finding_002',
-      resource_id: 'i-0abcdef1234567890',
-      service: 'EC2',
-      region: 'us-west-2',
-      estimated_waste: 50.0,
-      recommendation: 'Downsize instance due to low CPU utilization.',
-    },
-    {
-      id: 'finding_003',
-      resource_id: 'vol-fedcba9876543210',
-      service: 'EBS',
-      region: 'eu-west-1',
-      estimated_waste: 50.0,
-      recommendation: 'Delete unattached volume.',
-    },
-  ],
+  id: 'scan_initial_idle',
+  timestamp: new Date().toISOString(),
+  total_savings: 0,
+  status: 'idle',
+  findings: [],
 };
 
-let scanStartTime: number | null = null;
-const SCAN_DURATION_MS = 5000;
+async function performAwsScan(credentials: AwsCredentials) {
+  const regions = ['us-east-1', 'us-east-2', 'us-west-1', 'us-west-2', 'eu-west-1', 'eu-central-1', 'ap-southeast-2'];
+  const allFindings: Finding[] = [];
+  
+  try {
+    for (const region of regions) {
+      try {
+        const ec2Client = new EC2Client({
+          region,
+          credentials,
+        });
 
-export async function getLatestScan(): Promise<Scan> {
-  // Simulate scan completion
-  if (scanData.status === 'in-progress' && scanStartTime && (Date.now() - scanStartTime > SCAN_DURATION_MS)) {
-    const newFindings: Finding[] = [
-      {
-        id: 'finding_new_001',
-        resource_id: 'vol-aaabbbcccdddeee',
-        service: 'EBS',
-        region: 'us-east-1',
-        estimated_waste: 88.20,
-        recommendation: 'Delete unattached volume.',
-      },
-      {
-        id: 'finding_new_002',
-        resource_id: 'i-eeedddcccbbbaaa',
-        service: 'EC2',
-        region: 'ap-southeast-2',
-        estimated_waste: 123.45,
-        recommendation: 'Downsize instance due to low CPU utilization.',
-      },
-      {
-        id: 'finding_new_003',
-        resource_id: 'vol-111222333444555',
-        service: 'EBS',
-        region: 'eu-central-1',
-        estimated_waste: 35.00,
-        recommendation: 'Delete unattached volume.',
+        const { Volumes } = await ec2Client.send(new DescribeVolumesCommand({
+          Filters: [{ Name: 'status', Values: ['available'] }]
+        }));
+
+        if (Volumes) {
+          for (const volume of Volumes) {
+            // Simplified cost calculation for gp2 volumes ($0.10 per GB-month)
+            const waste = (volume.Size || 0) * 0.10; 
+            if (waste > 0) {
+              allFindings.push({
+                id: `finding_${volume.VolumeId}`,
+                resource_id: volume.VolumeId!,
+                service: 'EBS',
+                region: region,
+                estimated_waste: parseFloat(waste.toFixed(2)),
+                recommendation: 'Delete unattached volume.',
+              });
+            }
+          }
+        }
+      } catch (error) {
+        console.warn(`Could not scan region ${region}. Please check permissions. Error:`, error);
+        // Don't fail the whole scan, just skip this region
       }
-    ];
-    const totalSavings = newFindings.reduce((acc, f) => acc + f.estimated_waste, 0);
+    }
+    
+    // TODO: Implement EC2 underutilization scan using CloudWatch
 
+    const totalSavings = allFindings.reduce((acc, f) => acc + f.estimated_waste, 0);
     scanData = {
       id: `scan_${Date.now()}`,
       timestamp: new Date().toISOString(),
       status: 'completed',
-      findings: newFindings,
-      total_savings: Number(totalSavings.toFixed(2)),
+      findings: allFindings,
+      total_savings: parseFloat(totalSavings.toFixed(2)),
     };
-    scanStartTime = null;
-    revalidatePath('/');
+
+  } catch (error) {
+    console.error("AWS Scan Failed:", error);
+    scanData = {
+      ...scanData,
+      status: 'failed',
+      id: `scan_${Date.now()}`,
+      timestamp: new Date().toISOString(),
+    };
   }
+  revalidatePath('/');
+}
+
+export async function getLatestScan(): Promise<Scan> {
   return scanData;
 }
 
-export async function triggerScan(): Promise<{ success: boolean; message: string }> {
+export async function triggerScan(credentials: AwsCredentials): Promise<{ success: boolean; message: string }> {
   if (scanData.status === 'in-progress') {
     return { success: false, message: 'A scan is already in progress.' };
   }
@@ -95,9 +88,13 @@ export async function triggerScan(): Promise<{ success: boolean; message: string
     status: 'in-progress',
     findings: [],
     total_savings: 0,
+    id: `scan_${Date.now()}`,
+    timestamp: new Date().toISOString(),
   };
-  scanStartTime = Date.now();
   revalidatePath('/');
+  
+  // Don't await this so the UI can update immediately
+  performAwsScan(credentials);
   
   return { success: true, message: 'Scan initiated successfully.' };
 }

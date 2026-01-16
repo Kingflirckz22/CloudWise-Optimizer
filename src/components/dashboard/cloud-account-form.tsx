@@ -16,8 +16,8 @@ import {
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useTransition } from 'react';
-import { useToast } from '@/hooks/use-toast';
 import { Loader2, KeyRound } from 'lucide-react';
+import type { AwsCredentials } from '@/lib/types';
 
 const formSchema = z.object({
   accessKeyId: z.string().min(1, 'AWS Access Key ID is required.'),
@@ -26,9 +26,8 @@ const formSchema = z.object({
 
 type CloudAccountFormValues = z.infer<typeof formSchema>;
 
-export function CloudAccountForm({ onSuccess }: { onSuccess: () => void }) {
+export function CloudAccountForm({ onSuccess }: { onSuccess: (credentials: AwsCredentials) => void }) {
   const [isPending, startTransition] = useTransition();
-  const { toast } = useToast();
 
   const form = useForm<CloudAccountFormValues>({
     resolver: zodResolver(formSchema),
@@ -40,16 +39,7 @@ export function CloudAccountForm({ onSuccess }: { onSuccess: () => void }) {
 
   function onSubmit(values: CloudAccountFormValues) {
     startTransition(() => {
-      // Simulate saving credentials and verifying them.
-      // In a real app, this would be a secure server-side call.
-      console.log('Simulating credential verification with:', values);
-      setTimeout(() => {
-        toast({
-          title: 'Success!',
-          description: 'Your AWS account has been connected.',
-        });
-        onSuccess();
-      }, 1000);
+      onSuccess(values);
     });
   }
 
@@ -61,7 +51,7 @@ export function CloudAccountForm({ onSuccess }: { onSuccess: () => void }) {
           Connect your AWS Account
         </CardTitle>
         <CardDescription>
-          Enter your AWS credentials to allow CloudWise Optimizer to scan for savings. Your credentials will be handled securely.
+          Enter your AWS credentials to allow CloudWise Optimizer to scan for savings. These are used only for the scan and are not stored.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -93,7 +83,7 @@ export function CloudAccountForm({ onSuccess }: { onSuccess: () => void }) {
                     <Input type="password" placeholder="••••••••••••••••" {...field} />
                   </FormControl>
                   <FormDescription>
-                    Your secret AWS access key. It will be encrypted.
+                    Your secret AWS access key. It will not be stored.
                   </FormDescription>
                   <FormMessage />
                 </FormItem>
