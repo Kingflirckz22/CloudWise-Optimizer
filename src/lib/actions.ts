@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import type { Scan, Finding, AwsCredentials } from './types';
-import { EC2Client, DescribeVolumesCommand } from '@aws-sdk/client-ec2';
+import { EC2Client, DescribeVolumesCommand, DescribeAddressesCommand } from '@aws-sdk/client-ec2';
 
 // In a real app, this would be in a database.
 let scanData: Scan = {
@@ -25,6 +25,7 @@ async function performAwsScan(credentials: AwsCredentials) {
           credentials,
         });
 
+        // Scan for unattached EBS volumes
         const { Volumes } = await ec2Client.send(new DescribeVolumesCommand({
           Filters: [{ Name: 'status', Values: ['available'] }]
         }));
@@ -35,7 +36,7 @@ async function performAwsScan(credentials: AwsCredentials) {
             const waste = (volume.Size || 0) * 0.10; 
             if (waste > 0) {
               allFindings.push({
-                id: `finding_${volume.VolumeId}`,
+                id: `finding_ebs_${volume.VolumeId}`,
                 resource_id: volume.VolumeId!,
                 service: 'EBS',
                 region: region,
@@ -45,6 +46,27 @@ async function performAwsScan(credentials: AwsCredentials) {
             }
           }
         }
+
+        // Scan for unassociated Elastic IPs
+        const { Addresses } = await ec2Client.send(new DescribeAddressesCommand({}));
+
+        if (Addresses) {
+          for (const address of Addresses) {
+            if (!address.InstanceId && address.PublicIp) {
+              // Cost for unassociated EIP is approx $0.005/hr -> ~$3.65/month
+              const waste = 3.65;
+              allFindings.push({
+                id: `finding_eip_${address.AllocationId || address.PublicIp}`,
+                resource_id: address.PublicIp,
+                service: 'EIP',
+                region: region,
+                estimated_waste: waste,
+                recommendation: 'Release unassociated Elastic IP.',
+              });
+            }
+          }
+        }
+        
       } catch (error) {
         console.warn(`Could not scan region ${region}. Please check permissions. Error:`, error);
         // Don't fail the whole scan, just skip this region

@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { HardDrive, Server } from 'lucide-react';
+import { HardDrive, Server, Globe } from 'lucide-react';
 
 function ServiceIcon({ service }: { service: string }) {
   switch (service.toUpperCase()) {
@@ -17,6 +17,8 @@ function ServiceIcon({ service }: { service: string }) {
       return <HardDrive className="h-4 w-4 mr-2 text-muted-foreground" />;
     case 'EC2':
       return <Server className="h-4 w-4 mr-2 text-muted-foreground" />;
+    case 'EIP':
+      return <Globe className="h-4 w-4 mr-2 text-muted-foreground" />;
     default:
       return null;
   }
