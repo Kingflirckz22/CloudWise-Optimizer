@@ -51,7 +51,7 @@ async function performAwsScan(credentials: AwsCredentials) {
 
         if (Volumes) {
           for (const volume of Volumes) {
-            if (volume.Attachments && volume.Attachments.length === 0) {
+            if (volume.State === 'available') {
               // Simplified cost calculation for gp2 volumes ($0.10 per GB-month)
               const waste = (volume.Size || 0) * 0.10; 
               if (waste > 0) {
