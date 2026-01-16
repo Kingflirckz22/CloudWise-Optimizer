@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import type { Scan, Finding, AwsCredentials } from './types';
-import { EC2Client, DescribeVolumesCommand, DescribeAddressesCommand } from '@aws-sdk/client-ec2';
+import { EC2Client, DescribeVolumesCommand, DescribeAddressesCommand, DescribeInstancesCommand } from '@aws-sdk/client-ec2';
 import { LambdaClient, ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import { APIGatewayClient, GetRestApisCommand, GetStagesCommand } from '@aws-sdk/client-api-gateway';
 import { 
@@ -11,6 +11,7 @@ import {
   DescribeTargetGroupsCommand, 
   DescribeTargetHealthCommand 
 } from '@aws-sdk/client-elastic-load-balancing-v2';
+import { CloudWatchClient, GetMetricStatisticsCommand } from '@aws-sdk/client-cloudwatch';
 
 // In a real app, this would be in a database.
 let scanData: Scan = {
@@ -44,14 +45,21 @@ async function performAwsScan(credentials: AwsCredentials) {
             region,
             credentials
         });
+        const cloudWatchClient = new CloudWatchClient({
+            region,
+            credentials
+        });
 
 
         // Scan for unattached EBS volumes
         const { Volumes } = await ec2Client.send(new DescribeVolumesCommand({}));
 
         if (Volumes) {
+          const oneDayAgo = new Date();
+          oneDayAgo.setDate(oneDayAgo.getDate() - 1);
+
           for (const volume of Volumes) {
-            if (volume.State === 'available') {
+            if (volume.State === 'available' && volume.CreateTime && new Date(volume.CreateTime) < oneDayAgo) {
               // Simplified cost calculation for gp2 volumes ($0.10 per GB-month)
               const waste = (volume.Size || 0) * 0.10; 
               if (waste > 0) {
@@ -64,6 +72,8 @@ async function performAwsScan(credentials: AwsCredentials) {
                   recommendation: 'Delete unattached volume.',
                 });
               }
+            } else if (volume.State === 'available') {
+                console.log(`Skipping recently created EBS volume ${volume.VolumeId}.`);
             }
           }
         }
@@ -73,7 +83,7 @@ async function performAwsScan(credentials: AwsCredentials) {
 
         if (Addresses) {
           for (const address of Addresses) {
-            if (!address.InstanceId && address.PublicIp) {
+            if (!address.InstanceId && !address.NetworkInterfaceId && address.PublicIp) {
               // Cost for unassociated EIP is approx $0.005/hr -> ~$3.65/month
               const waste = 3.65;
               allFindings.push({
@@ -87,6 +97,59 @@ async function performAwsScan(credentials: AwsCredentials) {
             }
           }
         }
+        
+        // Scan for idle EC2 instances
+        try {
+          let nextTokenEc2: string | undefined = undefined;
+          do {
+            const { Reservations, NextToken } = await ec2Client.send(new DescribeInstancesCommand({
+              Filters: [{ Name: 'instance-state-name', Values: ['running'] }],
+              NextToken: nextTokenEc2,
+            }));
+
+            if (Reservations) {
+              for (const reservation of Reservations) {
+                for (const instance of reservation.Instances || []) {
+                  if (!instance.InstanceId) continue;
+                  
+                  const sevenDaysAgo = new Date();
+                  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+                  const stats = await cloudWatchClient.send(new GetMetricStatisticsCommand({
+                    Namespace: 'AWS/EC2',
+                    MetricName: 'CPUUtilization',
+                    Dimensions: [{ Name: 'InstanceId', Value: instance.InstanceId }],
+                    StartTime: sevenDaysAgo,
+                    EndTime: new Date(),
+                    Period: 3600, // Hourly stats over 7 days
+                    Statistics: ['Average'],
+                  }));
+                  
+                  if (stats.Datapoints && stats.Datapoints.length > 0) {
+                      const avgCpu = stats.Datapoints.reduce((acc, dp) => acc + (dp.Average ?? 0), 0) / stats.Datapoints.length;
+                      
+                      if (avgCpu < 5) {
+                         allFindings.push({
+                           id: `finding_ec2_${instance.InstanceId}`,
+                           resource_id: instance.InstanceId,
+                           service: 'EC2',
+                           region: region,
+                           estimated_waste: 0, // EC2 pricing is complex, recommend manual review.
+                           recommendation: `Instance has an average CPU utilization of ${avgCpu.toFixed(2)}% over the last 7 days. Review for downsizing or termination.`,
+                         });
+                      }
+                  } else {
+                      console.log(`No CPU utilization metrics found for instance ${instance.InstanceId} in region ${region}.`);
+                  }
+                }
+              }
+            }
+            nextTokenEc2 = NextToken;
+          } while (nextTokenEc2);
+        } catch(error) {
+            console.warn(`Could not scan EC2 instances in region ${region}.`, error);
+        }
+
 
         // Scan for idle Load Balancers (ALB/NLB)
         try {
@@ -178,8 +241,6 @@ async function performAwsScan(credentials: AwsCredentials) {
       }
     }
     
-    // TODO: Implement EC2 underutilization scan using CloudWatch
-
     const totalSavings = allFindings.reduce((acc, f) => acc + f.estimated_waste, 0);
     scanData = {
       id: `scan_${Date.now()}`,
