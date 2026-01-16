@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { HardDrive, Server, Globe } from 'lucide-react';
+import { HardDrive, Server, Globe, FunctionSquare, Webhook } from 'lucide-react';
 
 function ServiceIcon({ service }: { service: string }) {
   switch (service.toUpperCase()) {
@@ -19,6 +19,10 @@ function ServiceIcon({ service }: { service: string }) {
       return <Server className="h-4 w-4 mr-2 text-muted-foreground" />;
     case 'EIP':
       return <Globe className="h-4 w-4 mr-2 text-muted-foreground" />;
+    case 'LAMBDA':
+      return <FunctionSquare className="h-4 w-4 mr-2 text-muted-foreground" />;
+    case 'API GATEWAY':
+      return <Webhook className="h-4 w-4 mr-2 text-muted-foreground" />;
     default:
       return null;
   }
@@ -38,7 +42,7 @@ export function FindingsTable({ findings }: { findings: Finding[] }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[120px]">Service</TableHead>
+                <TableHead className="w-[150px]">Service</TableHead>
                 <TableHead>Resource ID</TableHead>
                 <TableHead className="w-[120px]">Region</TableHead>
                 <TableHead>Recommendation</TableHead>
@@ -53,6 +57,7 @@ export function FindingsTable({ findings }: { findings: Finding[] }) {
                       <ServiceIcon service={finding.service} />
                       <span>{finding.service}</span>
                     </div>
+
                   </TableCell>
                   <TableCell>
                     <Badge variant="secondary" className="font-mono text-sm">

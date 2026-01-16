@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache';
 import type { Scan, Finding, AwsCredentials } from './types';
 import { EC2Client, DescribeVolumesCommand, DescribeAddressesCommand } from '@aws-sdk/client-ec2';
+import { LambdaClient, ListFunctionsCommand } from '@aws-sdk/client-lambda';
+import { APIGatewayClient, GetRestApisCommand, GetStagesCommand } from '@aws-sdk/client-api-gateway';
 
 // In a real app, this would be in a database.
 let scanData: Scan = {
@@ -24,6 +26,15 @@ async function performAwsScan(credentials: AwsCredentials) {
           region,
           credentials,
         });
+        const lambdaClient = new LambdaClient({
+          region,
+          credentials,
+        });
+        const apiGatewayClient = new APIGatewayClient({
+            region,
+            credentials,
+        });
+
 
         // Scan for unattached EBS volumes
         const { Volumes } = await ec2Client.send(new DescribeVolumesCommand({
@@ -65,6 +76,55 @@ async function performAwsScan(credentials: AwsCredentials) {
               });
             }
           }
+        }
+
+        // Scan for unused Lambda functions (not updated in 180 days)
+        try {
+            const { Functions } = await lambdaClient.send(new ListFunctionsCommand({}));
+            if (Functions) {
+                const sixMonthsAgo = new Date();
+                sixMonthsAgo.setDate(sixMonthsAgo.getDate() - 180);
+                for (const func of Functions) {
+                    if (func.LastModified && new Date(func.LastModified) < sixMonthsAgo) {
+                        allFindings.push({
+                            id: `finding_lambda_${func.FunctionName}_${region}`,
+                            resource_id: func.FunctionName!,
+                            service: 'Lambda',
+                            region,
+                            estimated_waste: 0,
+                            recommendation: 'Function not updated in over 6 months. Review for deletion.',
+                        });
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn(`Could not scan Lambda in region ${region}.`, error);
+        }
+
+        // Scan for undeployed API Gateways
+        try {
+            const { items: apiGateways } = await apiGatewayClient.send(new GetRestApisCommand({}));
+            if (apiGateways) {
+                for (const api of apiGateways) {
+                    try {
+                        const { item: stages } = await apiGatewayClient.send(new GetStagesCommand({ restApiId: api.id }));
+                        if (!stages || stages.length === 0) {
+                            allFindings.push({
+                                id: `finding_apigw_${api.id}`,
+                                resource_id: api.name || api.id!,
+                                service: 'API Gateway',
+                                region,
+                                estimated_waste: 0,
+                                recommendation: 'API has no deployment stages. Consider deleting if unused.',
+                            });
+                        }
+                    } catch(stageError){
+                        console.warn(`Could not get stages for API ${api.id} in region ${region}.`, stageError);
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn(`Could not scan API Gateway in region ${region}.`, error);
         }
         
       } catch (error) {
