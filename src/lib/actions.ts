@@ -5,6 +5,12 @@ import type { Scan, Finding, AwsCredentials } from './types';
 import { EC2Client, DescribeVolumesCommand, DescribeAddressesCommand } from '@aws-sdk/client-ec2';
 import { LambdaClient, ListFunctionsCommand } from '@aws-sdk/client-lambda';
 import { APIGatewayClient, GetRestApisCommand, GetStagesCommand } from '@aws-sdk/client-api-gateway';
+import { 
+  ElasticLoadBalancingV2Client, 
+  DescribeLoadBalancersCommand, 
+  DescribeTargetGroupsCommand, 
+  DescribeTargetHealthCommand 
+} from '@aws-sdk/client-elastic-load-balancing-v2';
 
 // In a real app, this would be in a database.
 let scanData: Scan = {
@@ -34,26 +40,30 @@ async function performAwsScan(credentials: AwsCredentials) {
             region,
             credentials,
         });
+        const elbClient = new ElasticLoadBalancingV2Client({
+            region,
+            credentials
+        });
 
 
         // Scan for unattached EBS volumes
-        const { Volumes } = await ec2Client.send(new DescribeVolumesCommand({
-          Filters: [{ Name: 'status', Values: ['available'] }]
-        }));
+        const { Volumes } = await ec2Client.send(new DescribeVolumesCommand({}));
 
         if (Volumes) {
           for (const volume of Volumes) {
-            // Simplified cost calculation for gp2 volumes ($0.10 per GB-month)
-            const waste = (volume.Size || 0) * 0.10; 
-            if (waste > 0) {
-              allFindings.push({
-                id: `finding_ebs_${volume.VolumeId}`,
-                resource_id: volume.VolumeId!,
-                service: 'EBS',
-                region: region,
-                estimated_waste: parseFloat(waste.toFixed(2)),
-                recommendation: 'Delete unattached volume.',
-              });
+            if (volume.Attachments && volume.Attachments.length === 0) {
+              // Simplified cost calculation for gp2 volumes ($0.10 per GB-month)
+              const waste = (volume.Size || 0) * 0.10; 
+              if (waste > 0) {
+                allFindings.push({
+                  id: `finding_ebs_${volume.VolumeId}`,
+                  resource_id: volume.VolumeId!,
+                  service: 'EBS',
+                  region: region,
+                  estimated_waste: parseFloat(waste.toFixed(2)),
+                  recommendation: 'Delete unattached volume.',
+                });
+              }
             }
           }
         }
@@ -76,6 +86,41 @@ async function performAwsScan(credentials: AwsCredentials) {
               });
             }
           }
+        }
+
+        // Scan for idle Load Balancers (ALB/NLB)
+        try {
+            const { LoadBalancers } = await elbClient.send(new DescribeLoadBalancersCommand({}));
+            if (LoadBalancers) {
+                for (const lb of LoadBalancers) {
+                    const { TargetGroups } = await elbClient.send(new DescribeTargetGroupsCommand({ LoadBalancerArn: lb.LoadBalancerArn }));
+                    
+                    let totalTargets = 0;
+                    if (TargetGroups) {
+                        for (const tg of TargetGroups) {
+                            const { TargetHealthDescriptions } = await elbClient.send(new DescribeTargetHealthCommand({ TargetGroupArn: tg.TargetGroupArn }));
+                            if (TargetHealthDescriptions) {
+                                totalTargets += TargetHealthDescriptions.length;
+                            }
+                        }
+                    }
+
+                    if (totalTargets === 0) {
+                        // Approximate cost for an idle ALB is ~$16.42/month
+                        const waste = 16.42;
+                        allFindings.push({
+                            id: `finding_elb_${lb.LoadBalancerName}_${region}`,
+                            resource_id: lb.LoadBalancerName!,
+                            service: 'ELB',
+                            region,
+                            estimated_waste: waste,
+                            recommendation: 'Load Balancer has no registered targets. Consider deleting if unused.',
+                        });
+                    }
+                }
+            }
+        } catch (error) {
+            console.warn(`Could not scan ELBv2 in region ${region}.`, error);
         }
 
         // Scan for unused Lambda functions (not updated in 180 days)

@@ -1,7 +1,7 @@
 export type Finding = {
   id: string;
   resource_id: string;
-  service: 'EBS' | 'EC2' | 'EIP' | 'Lambda' | 'API Gateway' | string;
+  service: 'EBS' | 'EC2' | 'EIP' | 'Lambda' | 'API Gateway' | 'ELB' | string;
   region: string;
   estimated_waste: number;
   recommendation: string;
