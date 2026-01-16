@@ -7,12 +7,14 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { ScanSummary } from './scan-summary';
 import { FindingsTable } from './findings-table';
-import { Loader2, AlertCircle, Search } from 'lucide-react';
+import { Loader2, Search, CheckCircle } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { CloudAccountForm } from './cloud-account-form';
 
 export function DashboardClient({ initialScan }: { initialScan: Scan }) {
   const [scan, setScan] = useState<Scan>(initialScan);
   const [isScanning, startScanTransition] = useTransition();
+  const [isConfigured, setIsConfigured] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -21,7 +23,7 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
 
   useEffect(() => {
     let interval: NodeJS.Timeout | undefined;
-    if (scan.status === 'in-progress') {
+    if (isConfigured && scan.status === 'in-progress') {
       interval = setInterval(async () => {
         const latestScan = await getLatestScan();
         setScan(latestScan);
@@ -41,7 +43,7 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
         clearInterval(interval);
       }
     };
-  }, [scan.status, toast]);
+  }, [scan.status, toast, isConfigured]);
 
   const handleTriggerScan = () => {
     startScanTransition(async () => {
@@ -62,6 +64,14 @@ export function DashboardClient({ initialScan }: { initialScan: Scan }) {
       }
     });
   };
+  
+  const handleAccountConnected = () => {
+    setIsConfigured(true);
+  };
+
+  if (!isConfigured) {
+    return <CloudAccountForm onSuccess={handleAccountConnected} />;
+  }
 
   const isScanInProgress = isScanning || scan.status === 'in-progress';
 
